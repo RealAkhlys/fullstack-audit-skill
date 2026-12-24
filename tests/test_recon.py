@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -138,6 +139,16 @@ def test_node_modules_is_skipped(tmp_path):
     assert secret not in json.dumps(data)
     walked = [p.relative_to(app) for p in recon.walk(app)]
     assert not any("node_modules" in p.parts for p in walked)
+
+
+def test_json_output_has_schema_metadata(tmp_path):
+    _, data = run_recon(VULN_SHOP, tmp_path)
+    assert data["schema_version"] == "1.0"
+    generated = datetime.fromisoformat(data["generated_at"])
+    assert generated.utcoffset() is not None and generated.utcoffset().total_seconds() == 0
+    assert "vuln-shop" in data["target"]
+    for key in ("stack", "inventory", "routes", "hotspots"):
+        assert key in data
 
 
 # --- git_tracked_env: real env files vs. safe templates ---------------------------------
