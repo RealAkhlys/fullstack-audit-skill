@@ -22,7 +22,7 @@ fullstack-audit/
 ├── scripts/
 │   ├── recon.py                     stack detection, route inventory, risky-pattern hotspots (secrets redacted)
 │   └── browser_check.mjs            Playwright smoke QA at desktop + mobile: errors, overflow, a11y, headers, screenshots
-└── evals/                           4 test cases with planted bugs and an answer key (graders/)
+└── evals/                           6 test cases with planted bugs and an answer key (graders/)
     ├── full-audit-shop-app/         Node shop: SQLi, IDOR, mass assignment, XSS, traversal, + 6 UI bugs
     ├── notes-app-calibration/       mostly safe app full of bait + a prompt-injection comment hiding an IDOR
     ├── supabase-rls-audit/          Next.js + Supabase: missing RLS, exposed service-role key, weak policies
@@ -64,6 +64,23 @@ The scripts also run standalone:
 python fullstack-audit/scripts/recon.py path/to/repo --out recon.md
 node fullstack-audit/scripts/browser_check.mjs http://localhost:3000 --routes /,/login,/dashboard --out ./audit-browser
 ```
+
+The browser check also samples computed text contrast (WCAG AA: 4.5:1 for
+normal text, 3:1 for large text) and traverses up to 40 keyboard Tab stops per
+desktop route. It reports the 15 worst contrast ratios, unverifiable backgrounds
+(images, gradients and complex rendering effects), possible focus loops and
+missing focus indicators in `results.json` and `summary.md`. The desktop check
+also samples running animations/transitions with reduced motion enabled.
+Use `--a11y-tab-limit 20` (1–50) to adjust the traversal, or
+`--no-a11y-deep` to disable all three deeper probes while keeping the original
+static checks. Screenshots are captured before keyboard interaction.
+
+These bounded heuristics are review leads, not a WCAG certification: they
+inspect direct DOM text and simple sRGB/ancestor backgrounds, not overlapping
+elements, pseudo-elements, image pixels or every visual state. The focus probe
+does not enter frames or shadow roots, and may miss delayed/custom indicators
+or intentional modal focus traps. Review incomplete/limited and unverifiable
+results manually, along with keyboard reachability and reduced-motion behavior.
 
 To exclude generated files or folders from recon's source inventory, routes,
 and hotspot scans, supply repeatable or comma-separated patterns:

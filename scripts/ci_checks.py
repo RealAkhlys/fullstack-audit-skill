@@ -17,7 +17,9 @@ laptop as in GitHub Actions:
 Run from the repo root: ``python scripts/ci_checks.py``
 """
 
+import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,27 +32,100 @@ SKILL_FILE = ROOT / "fullstack-audit.skill"
 MAX_DESCRIPTION = 1024
 
 
-def parse_frontmatter(text):
-    """Return the simple ``key: value`` frontmatter of a markdown file.
+def _load_package_skill():
+    """Load sibling package_skill.py without modifying sys.path."""
+    pkg_path = Path(__file__).resolve().with_name("package_skill.py")
+    spec = importlib.util.spec_from_file_location("package_skill", pkg_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {pkg_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    Only flat string values are needed here, so this avoids a YAML
-    dependency. Quoted values are unquoted; a missing or unterminated
-    block returns an empty dict.
+
+package_skill = _load_package_skill()
+
+
+def _unquote_scalar(value):
+    """Strip matching quotes and decode escapes for double-quoted strings."""
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        return re.sub(r'\\(["\\])', r"\1", value[1:-1])
+    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+        return value[1:-1]
+    return value
+
+
+def _collect_block_scalar(lines, start_idx, indicator):
+    """Read a YAML > or | block scalar starting after the header line."""
+    raw_lines = []
+    idx = start_idx
+    while idx < len(lines):
+        line = lines[idx]
+        if not line[:1].isspace() and line.strip() == "---":
+            break
+        if line.strip() == "":
+            raw_lines.append("")
+            idx += 1
+            continue
+        if not line[:1].isspace():
+            break
+        raw_lines.append(line)
+        idx += 1
+
+    while raw_lines and raw_lines[-1] == "":
+        raw_lines.pop()
+
+    if indicator == ">":
+        paragraphs = []
+        current = []
+        for line in raw_lines:
+            if line == "":
+                if current:
+                    paragraphs.append(" ".join(current))
+                    current = []
+            else:
+                current.append(line.strip())
+        if current:
+            paragraphs.append(" ".join(current))
+        return "\n".join(paragraphs), idx
+
+    # Literal block scalar '|': preserve internal newlines and relative indent.
+    base_indent = min(
+        (len(line) - len(line.lstrip()) for line in raw_lines if line),
+        default=0,
+    )
+    stripped = [line[base_indent:] if line else "" for line in raw_lines]
+    return "\n".join(stripped), idx
+
+
+def parse_frontmatter(text):
+    """Return frontmatter fields of a markdown file.
+
+    Supports flat ``key: value`` pairs (quoted or unquoted, with ``\"``
+    escape decoding for double-quoted strings) as well as ``>`` folded
+    and ``|`` literal block scalars. A missing or unterminated block
+    returns an empty dict.
     """
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}
     fields = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
+    idx = 1
+    while idx < len(lines):
+        line = lines[idx]
+        if not line[:1].isspace() and line.strip() == "---":
             return fields
         key, sep, value = line.partition(":")
         if not sep or line[:1].isspace():
+            idx += 1
             continue
+        key = key.strip()
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        fields[key.strip()] = value
+        if value in (">", "|"):
+            fields[key], idx = _collect_block_scalar(lines, idx + 1, value)
+            continue
+        fields[key] = _unquote_scalar(value)
+        idx += 1
     return {}
 
 
@@ -82,23 +157,13 @@ def check_frontmatter(skill_dir=SKILL_DIR):
 def source_files(skill_dir=SKILL_DIR):
     """Map of packaged path -> bytes for everything that ships.
 
-    ``evals/`` is excluded, matching how the .skill package is built.
-    OS junk and bytecode are excluded too, same as package_skill.py,
-    so a stray .DS_Store locally doesn't fail the sync check.
+    Reuses ``package_skill.collect_files()`` as the single source of truth
+    for file inclusion, junk exclusion, and deterministic POSIX ordering.
     """
-    files = {}
-    for path in sorted(skill_dir.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(skill_dir)
-        if rel.parts[0] == "evals" or "__pycache__" in rel.parts:
-            continue
-        if rel.name in {".DS_Store", "Thumbs.db", "desktop.ini"}:
-            continue
-        if rel.name.startswith("._") or rel.suffix in {".pyc", ".pyo"}:
-            continue
-        files[f"{skill_dir.name}/{rel.as_posix()}"] = path.read_bytes()
-    return files
+    return {
+        arcname: path.read_bytes()
+        for arcname, path in package_skill.collect_files(skill_dir)
+    }
 
 
 def check_skill_sync(skill_dir=SKILL_DIR, skill_file=SKILL_FILE):
@@ -139,7 +204,7 @@ def eval_apps(skill_dir=SKILL_DIR):
 
 
 def smoke_recon(skill_dir=SKILL_DIR):
-    """Run recon.py on each eval app; it must succeed and see files."""
+    """Run recon.py on each eval app; validate JSON inventory and SARIF 2.1.0."""
     recon = skill_dir / "scripts" / "recon.py"
     problems = []
     apps = eval_apps(skill_dir)
@@ -148,9 +213,18 @@ def smoke_recon(skill_dir=SKILL_DIR):
     for app in apps:
         with tempfile.TemporaryDirectory() as tmp:
             json_out = Path(tmp) / "recon.json"
+            sarif_out = Path(tmp) / "recon.sarif"
             try:
                 proc = subprocess.run(
-                    [sys.executable, str(recon), str(app), "--json", str(json_out)],
+                    [
+                        sys.executable,
+                        str(recon),
+                        str(app),
+                        "--json",
+                        str(json_out),
+                        "--sarif",
+                        str(sarif_out),
+                    ],
                     capture_output=True,
                     text=True,
                     timeout=120,
@@ -172,12 +246,74 @@ def smoke_recon(skill_dir=SKILL_DIR):
             total = data.get("inventory", {}).get("total", 0)
             if not total:
                 problems.append(f"recon.py reported 0 files for {app.name}")
+
+            try:
+                sarif = json.loads(sarif_out.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                problems.append(f"recon.py wrote no valid SARIF for {app.name}: {exc}")
+                continue
+            if not isinstance(sarif, dict):
+                problems.append(
+                    f"recon.py SARIF for {app.name} is not a JSON object"
+                )
+                continue
+            if sarif.get("version") != "2.1.0":
+                problems.append(
+                    f"recon.py SARIF for {app.name} has version "
+                    f"{sarif.get('version')!r}, expected '2.1.0'"
+                )
+            if not isinstance(sarif.get("runs"), list):
+                problems.append(
+                    f"recon.py SARIF for {app.name} has invalid or missing 'runs' list"
+                )
+    return problems
+
+
+_LINK_TARGET_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+_LOCAL_PATH_RE = re.compile(
+    r"(?:<skill-dir>/)?((?:references|scripts)/[^\s`'\"),:;]+)"
+)
+
+
+def check_skill_links(skill_dir=SKILL_DIR):
+    """Verify local references/ and scripts/ paths cited in SKILL.md exist."""
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file():
+        return [f"{skill_md} is missing"]
+
+    text = skill_md.read_text(encoding="utf-8")
+    candidates = []
+    for match in _LINK_TARGET_RE.finditer(text):
+        target = match.group(1)
+        if "://" in target or target.startswith(("mailto:", "#")):
+            continue
+        target = target.split("#", 1)[0].removeprefix("<skill-dir>/")
+        if target.startswith(("references/", "scripts/")):
+            candidates.append(target)
+
+    for code in re.findall(r"`([^`]+)`", text):
+        for part in code.split():
+            if "://" in part:
+                continue
+            m = _LOCAL_PATH_RE.search(part)
+            if m:
+                candidates.append(m.group(1))
+
+    root_resolved = skill_dir.resolve()
+    problems = []
+    for rel_path in dict.fromkeys(candidates):
+        if rel_path.endswith("/") or any(ch in rel_path for ch in "<>*?"):
+            continue
+        target_path = (skill_dir / rel_path).resolve()
+        if not target_path.is_relative_to(root_resolved) or not target_path.is_file():
+            problems.append(f"SKILL.md references missing file: {rel_path}")
     return problems
 
 
 def main():
     checks = [
         ("SKILL.md frontmatter", check_frontmatter),
+        ("SKILL.md local links", check_skill_links),
         (".skill package sync", check_skill_sync),
         ("recon.py smoke test", smoke_recon),
     ]

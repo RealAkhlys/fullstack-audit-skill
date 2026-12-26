@@ -37,7 +37,7 @@ Run the bundled recon script first. It saves many manual searches:
 python <skill-dir>/scripts/recon.py <repo-root> --out <workdir>/recon.md    # python3 on macOS/Linux
 ```
 
-Add `--json <workdir>/recon.json` for machine-readable output, or `--sarif <workdir>/recon.sarif` (plus `--sarif-exclude-tests` to omit test/fixture paths) for SARIF 2.1.0 (GitHub Code Scanning, VS Code SARIF viewer, CI annotations). SARIF results are hotspot leads, not confirmed findings — same tracing rule applies.
+Add `--json <workdir>/recon.json` for machine-readable output, or `--sarif <workdir>/recon.sarif` (plus `--sarif-exclude-tests` to omit test/fixture paths) for SARIF 2.1.0 (GitHub Code Scanning, VS Code SARIF viewer, CI annotations). In Diff mode / CI, pass `--baseline <base-recon.json>` to report only newly introduced leads (matching shifted lines by content fingerprint) and add `--fail-on-new` to exit `1` when new non-test leads appear (exit `2` on invalid or incompatible baseline). SARIF results are hotspot leads, not confirmed findings — same tracing rule applies.
 
 It is read-only, offline and dependency-free. It reports the detected stack, file counts per top-level folder, a route and entry-point inventory, and **hotspots**: risky code patterns grouped by vulnerability class, with secret values redacted. Hotspots are leads, not findings. Many are safe in context, and the most damaging real bugs (missing authorization, business-logic flaws) match no pattern at all. Read the recon output, then the README, manifests, entry files, auth/session code and data layer.
 

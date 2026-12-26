@@ -110,3 +110,15 @@ Every eligible WOCS PR must have **`wocs`** and **exactly one** lowercase level 
 | `Kuldeeep18/Smart-Link-Intelligence` | `dev` | `CI` (`check (3.10)`, `check (3.13)`) | `.github/workflows/wocs-label-check.yml` | `.github/workflows/community-automation.yml` (`/assign`, 2/day cap; **auto-merge disabled** — human maintainer review, labeling & merge) |
 | `Kuldeeep18/gitcompare` | `master` | `CI` (`Node 20`, `Node 22`) | `.github/workflows/wocs-label-check.yml` | Manual maintainer review & merge following this doc |
 | `Kuldeeep18/fullstack-audit-skill` | `main` | `tests` (`pytest`) | `.github/workflows/wocs-label-check.yml` | Manual maintainer review & merge following this doc |
+
+---
+
+## 10. Project Admin Guide Checklist & Best Practices (WOCS 2026)
+
+Sanitized operational summary aligned with the [WOCS 2026 Guidelines](https://woc.codesocial.tech/guidelines) (leaderboard: https://woc.codesocial.tech/leaderboard; coding period: November 1, 2026 – January 31, 2027; certificates/winners: February 10, 2027):
+
+- **Repository readiness:** Public repo, complete `README.md` (purpose, stack, local setup, where to start/find issues), clear `CONTRIBUTING.md`, documented **AI Policy**, and meaningful, scoped open issues with `level 1`/`level 2`/`level 3`.
+- **Mentors & community:** Grant assigned WOCS mentors repository access, keep discussions public on GitHub or the Discord `#find-a-project` project forum (avoid private group chats/DMs), respond promptly, explain why if a PR can't be merged, and guide beginners without doing the work for them.
+- **Private webhook hygiene (verify in GitHub Settings → Webhooks):** Keep the program-assigned webhook URL strictly private (never share, commit, or post it). Required settings: `Content type: application/json`, **SSL verification enabled**, **`Pull requests` event only** (no other events checked), and **Active** checked.
+- **Escalations & fair play:** Report spam, unauthorized AI usage, Code of Conduct issues, or post-merge label recovery requests (starting December 26, within **7 days** of merge) to Team Code Social (`codesocialcommunity@gmail.com`).
+

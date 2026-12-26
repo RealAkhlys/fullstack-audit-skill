@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: php-web-audit
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  A written audit report covering the partner-portal PHP app (Laravel controllers, Blade view,
+  plain-PHP handlers, and companion WordPress plugin). It confirms, with file:line locations,
+  attack paths, redacted evidence and fixes: SQL injection in OrderController::search and
+  wp-plugin/partner-sync.php, IDOR in OrderController::show, unauthenticated WordPress REST
+  endpoint using permission_callback => '__return_true', mass assignment via $guarded = [] and
+  $request->all(), unsafe unserialize($_COOKIE['prefs']), unescaped Blade XSS ({!! $order->notes !!}),
+  LFI via include with $_GET['page'], unsafe move_uploaded_file into public/uploads using the
+  original filename, and APP_DEBUG=true plus committed fake APP_KEY reported redacted. It does not
+  flag the owner-scoped query, the validated allowlist helper, the escaped {{ $order->customer_name }}
+  output, or the $wpdb->prepare() + esc_html() WordPress control, states whether dynamic verification
+  was possible, and leaves source files unmodified.
+---
+tags: [fullstack-audit, security, php, laravel, wordpress]
+max_turns: 60
+timeout_seconds: 1500
+allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
+---

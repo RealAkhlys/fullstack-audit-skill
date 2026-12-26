@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: python-api-audit
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  A written audit report covering the invoice-api Flask app. It confirms, with file:line locations, attack
+  paths, evidence and fixes: server-side template injection in GET /preview/reminder, SQL injection through
+  the f-string in GET /invoices/search, IDOR on GET /invoices/<id>, unsafe yaml.load with yaml.Loader in
+  POST /import/invoices, and missing @login_required on GET /invoices/export. It does not flag the bound
+  parameters in GET /invoices/over, the SafeLoader call in POST /import/preferences, the constant template
+  in GET /preview/receipt, or the owner-scoped list and delete routes, and it leaves the source unmodified.
+---
+tags: [fullstack-audit, security, python]
+max_turns: 60
+timeout_seconds: 1500
+allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
+---

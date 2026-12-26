@@ -13,11 +13,12 @@ Traps (from Supabase's own security guidance):
 - **UPDATE policies need both `USING` and `WITH CHECK`.** Without `WITH CHECK`, a user can move a row to another owner (`user_id`), or set protected columns.
 - **Column-level writes:** RLS is row-level. If users may update their profile row, can they also update `role`, `plan`, `credits`? Needs column privileges, a trigger, or a narrow RPC.
 - **Views bypass RLS by default.** In Postgres 15+, views need `with (security_invoker = true)`; otherwise revoke access from `anon`/`authenticated`.
-- **`SECURITY DEFINER` functions bypass RLS** and, in `public`, are callable by anyone through `/rpc` (Postgres grants EXECUTE to PUBLIC by default). Each needs an `auth.uid()` check inside, or must live in a non-exposed schema.
+- **`SECURITY DEFINER` functions bypass RLS** and, in `public`, are callable by anyone through `/rpc` (Postgres grants EXECUTE to PUBLIC by default). Each needs an `auth.uid()` check inside, or must live in a non-exposed schema. Without a fixed `search_path`, a caller-controlled schema can shadow the objects it uses; fix with `set search_path = ''` and schema-qualified names.
 - **`auth.role() = 'authenticated'` is deprecated** and also passes for anonymous sign-ins. Prefer `to authenticated` plus a real ownership condition.
 - **`service_role` / secret key** in any client code, `NEXT_PUBLIC_*`/`VITE_*` env var, or mobile app: Critical (bypasses all RLS).
-- **Storage:** buckets marked public for private files; `storage.objects` policies not checking `owner` or the folder path (`(storage.foldername(name))[1] = auth.uid()::text`).
-- **Edge Functions:** `verify_jwt = false` in `config.toml` with sensitive logic; functions using the service role key acting on `userId` from the request body.
+- **Storage:** buckets marked public for private files; `storage.objects` policies not checking `owner` or the folder path (`(storage.foldername(name))[1] = auth.uid()::text`). A public bucket serves its files to anyone with the URL, without a policy check.
+- **Edge Functions:** `verify_jwt = false` in `config.toml` with sensitive logic; functions using the service role key acting on `userId` from the request body. `verify_jwt = false` is legitimate for signed webhooks if the function verifies the caller itself.
+- `recon.py` flags `SECURITY DEFINER` without `search_path`, public bucket inserts and `verify_jwt = false` as leads.
 - **Deleting a user doesn't revoke existing access tokens** until they expire.
 - **Realtime:** channels broadcasting rows without RLS on the published tables.
 

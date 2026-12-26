@@ -4,6 +4,8 @@ import importlib.util
 import zipfile
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location(
     "package_skill", ROOT / "scripts" / "package_skill.py"
@@ -88,3 +90,19 @@ def test_build_refuses_output_inside_the_skill_folder(tmp_path):
 def test_main_rejects_extra_arguments(capsys):
     assert package_skill.main(["one.skill", "two.skill"]) == 2
     assert "usage:" in capsys.readouterr().err
+
+
+def test_build_refuses_existing_directory_as_output(tmp_path):
+    skill_dir = make_skill(tmp_path)
+    out_dir = tmp_path / "existing.skill"
+    out_dir.mkdir()
+    sentinel = out_dir / "keep.txt"
+    sentinel.write_text("sentinel", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc_info:
+        package_skill.build(skill_dir, out_dir)
+
+    message = str(exc_info.value).lower()
+    assert "directory" in message or str(out_dir).lower() in message
+    assert out_dir.is_dir()
+    assert sentinel.read_text(encoding="utf-8") == "sentinel"
