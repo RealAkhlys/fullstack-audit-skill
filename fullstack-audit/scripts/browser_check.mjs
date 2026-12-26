@@ -23,7 +23,56 @@ import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const SENSITIVE_PARAM_RX = /(?:token|key|secret|code|auth)/i;
+
+export function redactUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    let changed = false;
+    for (const [k] of parsed.searchParams) {
+      if (SENSITIVE_PARAM_RX.test(k)) {
+        parsed.searchParams.set(k, 'REDACTED');
+        changed = true;
+      }
+    }
+    return changed ? parsed.toString() : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function extractHeaderSecrets(headerArgs) {
+  const secrets = new Set();
+  for (const h of headerArgs) {
+    const idx = h.indexOf(':');
+    if (idx === -1) continue;
+    const val = h.slice(idx + 1).trim();
+    if (!val) continue;
+    secrets.add(val);
+    const parts = val.split(/\s+/);
+    if (parts.length === 2 && parts[1].length >= 4) {
+      secrets.add(parts[1]);
+    }
+  }
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
+export function redactText(text, extraSecrets = []) {
+  if (!text || typeof text !== 'string') return text;
+  let out = text;
+  for (const secret of extraSecrets) {
+    if (secret) out = out.split(secret).join('[REDACTED]');
+  }
+  out = out
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi, '$1 [REDACTED]')
+    .replace(/https?:\/\/[^\s"'<>)]+/gi, (m) => redactUrl(m));
+  return out;
+}
+
+async function main() {
 // ---------- args ----------
 const argv = process.argv.slice(2);
 if (!argv[0] || argv[0].startsWith('--')) {
@@ -64,6 +113,7 @@ if (!Number.isInteger(tabLimit) || tabLimit < 1 || tabLimit > 50) {
 const storageState = opt('storage-state', undefined);
 const headerArgs = [];
 argv.forEach((a, i) => { if (a === '--header' && argv[i + 1]) headerArgs.push(argv[i + 1]); });
+const headerSecrets = extractHeaderSecrets(headerArgs);
 const extraHTTPHeaders = Object.fromEntries(
   headerArgs.map((h) => [h.slice(0, h.indexOf(':')).trim(), h.slice(h.indexOf(':') + 1).trim()]),
 );
@@ -421,18 +471,18 @@ for (const vpName of viewports) {
     const failed = [];
     const badResponses = [];
     page.on('console', (m) => {
-      if (m.type() === 'error' || m.type() === 'warning') consoleMsgs.push({ type: m.type(), text: m.text().slice(0, 400) });
+      if (m.type() === 'error' || m.type() === 'warning') consoleMsgs.push({ type: m.type(), text: redactText(m.text(), headerSecrets).slice(0, 400) });
     });
-    page.on('pageerror', (e) => pageErrors.push(String(e.message || e).slice(0, 400)));
+    page.on('pageerror', (e) => pageErrors.push(redactText(String(e.message || e), headerSecrets).slice(0, 400)));
     page.on('requestfailed', (r) => {
-      const err = r.failure()?.errorText || '';
-      if (!/ERR_ABORTED/.test(err) || r.resourceType() === 'document') failed.push({ url: r.url().slice(0, 200), type: r.resourceType(), error: err });
+      const err = redactText(r.failure()?.errorText || '', headerSecrets);
+      if (!/ERR_ABORTED/.test(err) || r.resourceType() === 'document') failed.push({ url: redactUrl(r.url()).slice(0, 200), type: r.resourceType(), error: err });
     });
     page.on('response', (r) => {
-      if (r.status() >= 400) badResponses.push({ url: r.url().slice(0, 200), status: r.status(), type: r.request().resourceType(), sameOrigin: r.url().startsWith(baseOrigin) });
+      if (r.status() >= 400) badResponses.push({ url: redactUrl(r.url()).slice(0, 200), status: r.status(), type: r.request().resourceType(), sameOrigin: r.url().startsWith(baseOrigin) });
     });
 
-    const rec = { route, viewport: vpName, url };
+    const rec = { route, viewport: vpName, url: redactUrl(url) };
     const t0 = Date.now();
     try {
       const resp = await page.goto(url, { waitUntil: 'load', timeout });
@@ -452,9 +502,13 @@ for (const vpName of viewports) {
           'x-powered-by (should be absent)': h['x-powered-by'] || 'absent',
         };
       }
-      Object.assign(rec, await page.evaluate(inspectPage, VIEWPORTS[vpName].viewport.width));
+      const pageData = await page.evaluate(inspectPage, VIEWPORTS[vpName].viewport.width);
+      pageData.url = redactUrl(pageData.url);
+      pageData.textSample = redactText(pageData.textSample, headerSecrets);
+      if (Array.isArray(pageData.mixed)) pageData.mixed = pageData.mixed.map((m) => redactUrl(m));
+      Object.assign(rec, pageData);
     } catch (e) {
-      rec.navigationError = e.message.split('\n')[0];
+      rec.navigationError = redactText(e.message.split('\n')[0], headerSecrets);
     }
     const shot = path.join(outDir, `${vpName}-${slug(route)}.png`);
     await page.screenshot({ path: shot, fullPage }).catch(() => {});
@@ -535,9 +589,11 @@ const rows = results.map((r) => {
   return { r, checks };
 });
 
+const safeBaseUrl = redactUrl(baseUrl);
+const safeRoutes = routes.map((r) => redactUrl(`http://placeholder${r}`).replace(/^http:\/\/placeholder/, ''));
 const md = [];
-md.push(`# Browser check: ${baseUrl}`);
-md.push(`Generated ${new Date().toISOString()} · viewports: ${viewports.join(', ')} · routes: ${routes.join(', ')}`);
+md.push(`# Browser check: ${safeBaseUrl}`);
+md.push(`Generated ${new Date().toISOString()} · viewports: ${viewports.join(', ')} · routes: ${safeRoutes.join(', ')}`);
 md.push('\n> Automated smoke checks only. Look at the screenshots, then exercise the real user flows (forms, login, checkout, error paths). Contrast and focus findings are heuristic leads, not a WCAG compliance verdict.\n');
 md.push('| Route | Viewport | Status | Identity | Not blank | No overlay | Console | Network | Overflow |');
 md.push('|---|---|---|---|---|---|---|---|---|');
@@ -593,7 +649,13 @@ if (results.cookies?.length) {
   for (const c of results.cookies) md.push(`- \`${c.name}\` (${c.domain}) httpOnly=${c.httpOnly} secure=${c.secure} sameSite=${c.sameSite}${c.issues.length ? ` **${c.issues.join('; ')}**` : ''}`);
 }
 
-fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ baseUrl, viewports, routes, results, cookies: results.cookies || [] }, null, 2));
+fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ baseUrl: safeBaseUrl, viewports, routes: safeRoutes, results, cookies: results.cookies || [] }, null, 2));
 fs.writeFileSync(path.join(outDir, 'summary.md'), md.join('\n') + '\n');
 console.log(md.join('\n'));
 console.log(`\nSaved: ${path.join(outDir, 'summary.md')}, results.json and screenshots in ${outDir}`);
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  await main();
+}

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { extractHeaderSecrets, redactText, redactUrl } from '../fullstack-audit/scripts/browser_check.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const script = path.join(root, 'fullstack-audit/scripts/browser_check.mjs');
@@ -288,4 +289,28 @@ test('deep accessibility probes report contrast and focus findings, limits and o
     if (server.listening) await new Promise((resolve, reject) => server.close((e) => e ? reject(e) : resolve()));
     await rm(out, { recursive: true, force: true });
   }
+});
+
+test('redactUrl masks sensitive query parameters while keeping safe ones', () => {
+  const input = 'https://example.invalid/callback?page=2&token=secret-tok&api_key=key123&code=abc&auth=xyz&client_secret=shh';
+  const redacted = redactUrl(input);
+  assert.ok(redacted.includes('page=2'));
+  assert.ok(!redacted.includes('secret-tok'));
+  assert.ok(!redacted.includes('key123'));
+  assert.ok(!redacted.includes('code=abc'));
+  assert.ok(!redacted.includes('auth=xyz'));
+  assert.ok(!redacted.includes('shh'));
+  assert.match(redacted, /token=REDACTED/);
+  assert.match(redacted, /api_key=REDACTED/);
+});
+
+test('redactText masks --header secrets, bearer tokens, and URL tokens', () => {
+  const secrets = extractHeaderSecrets(['Authorization: Bearer synthetic-hdr-token-999', 'X-Api-Key: synthetic-key-42']);
+  const logLine = 'Request failed with Bearer synthetic-hdr-token-999 and X-Api-Key synthetic-key-42 to https://example.invalid/api?access_token=abc12345';
+  const masked = redactText(logLine, secrets);
+  assert.ok(!masked.includes('synthetic-hdr-token-999'));
+  assert.ok(!masked.includes('synthetic-key-42'));
+  assert.ok(!masked.includes('abc12345'));
+  assert.match(masked, /\[REDACTED\]/);
+  assert.match(masked, /access_token=REDACTED/);
 });
